@@ -3,6 +3,7 @@ set -euo pipefail
 
 ARCH="${ARCH:-arm64}"
 KERNEL_DIR="${KERNEL_DIR:-./kernel/linux-7.3}"
+KERNEL_BUILD_DIR="${KERNEL_BUILD_DIR:-./kernel/linux-7.3-${ARCH}}"
 BUILD_DIR="${BUILD_DIR:-./build/${ARCH}}"
 ROOTFS_EROFS="${BUILD_DIR}/rootfs-${ARCH}.erofs"
 OUT_IMG="${BUILD_DIR}/moonhead-${ARCH}.img"
@@ -17,13 +18,13 @@ HASH_A_PARTUUID="c02e0500-0000-4000-8000-000000000003"
 ROOT_B_PARTUUID="c02e0500-0000-4000-8000-000000000004"
 HASH_B_PARTUUID="c02e0500-0000-4000-8000-000000000005"
 
-if [[ "${ARCH}" == "amd64" ]]; then
-  KERNEL_IMG="${KERNEL_DIR}/arch/x86/boot/bzImage"
+if [[ "${ARCH}" == "x86_64" ]]; then
+  KERNEL_IMG="${KERNEL_BUILD_DIR}/arch/x86/boot/bzImage"
   GRUB_FMT="x86_64-efi"
   EFI_BOOT_NAME="BOOTX64.EFI"
   CONSOLE_ARG="console=tty0 console=ttyS0"
 else
-  KERNEL_IMG="${KERNEL_DIR}/arch/arm64/boot/Image"
+  KERNEL_IMG="${KERNEL_BUILD_DIR}/arch/arm64/boot/Image"
   GRUB_FMT="arm64-efi"
   EFI_BOOT_NAME="BOOTAA64.EFI"
   CONSOLE_ARG="console=tty0 console=ttyAMA0"

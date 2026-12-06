@@ -4,6 +4,7 @@ MIRROR      ?= http://ports.ubuntu.com/ubuntu-ports
 KERNEL_VER  ?= 7.3.4
 KERNEL_URL  := https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$(KERNEL_VER).tar.xz
 KERNEL_DIR  ?= ./kernel/linux-7.3
+KERNEL_BUILD_DIR ?= ./kernel/linux-7.3-$(ARCH)
 BUILD_DIR   ?= ./build/$(ARCH)
 KERNEL_UPDATE_IMAGE ?=
 JOBS        ?= $(shell nproc)
@@ -16,19 +17,37 @@ SECURE_BOOT_CERT ?=
 
 KVM_FLAGS   := $(if $(wildcard /dev/kvm),-cpu host -accel kvm,-cpu max -accel tcg)
 
-ifeq ($(ARCH),amd64)
+ifeq ($(ARCH),x86_64)
   MIRROR    := http://archive.ubuntu.com/ubuntu
+  KERNEL_ARCH := x86
+  DEB_ARCH := amd64
   BPF_ARCH  := x86
   QEMU_BIN  := qemu-system-x86_64
-  KERNEL_IMAGE := $(KERNEL_DIR)/arch/x86/boot/bzImage
-  QEMU_ARGS := -M q35 $(KVM_FLAGS) -kernel $(KERNEL_DIR)/arch/x86/boot/bzImage \
+  KERNEL_IMAGE := $(KERNEL_BUILD_DIR)/arch/x86/boot/bzImage
+  KERNEL_CROSS_COMPILE := x86_64-linux-gnu-
+  RUST_TARGET := x86_64-unknown-linux-gnu
+  RUST_LINKER_ENV := CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc
+  ARCH_BUILD_PACKAGES := qemu-system-x86 grub-efi-amd64-bin ovmf
+  QEMU_ARGS := -M q35 $(KVM_FLAGS) -kernel $(KERNEL_BUILD_DIR)/arch/x86/boot/bzImage \
                -append "root=/dev/vda rootfstype=erofs ro init=/sbin/moonhead-init lsm=landlock,yama,bpf console=ttyS0"
 else
+  KERNEL_ARCH := arm64
+  DEB_ARCH := arm64
   BPF_ARCH  := arm64
   QEMU_BIN  := qemu-system-aarch64
-  KERNEL_IMAGE := $(KERNEL_DIR)/arch/arm64/boot/Image
-  QEMU_ARGS := -M virt $(KVM_FLAGS) -kernel $(KERNEL_DIR)/arch/arm64/boot/Image \
+  KERNEL_IMAGE := $(KERNEL_BUILD_DIR)/arch/arm64/boot/Image
+  KERNEL_CROSS_COMPILE :=
+  RUST_TARGET := aarch64-unknown-linux-gnu
+  RUST_LINKER_ENV := CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+  ARCH_BUILD_PACKAGES := qemu-system-arm grub-efi-arm64-bin qemu-efi-aarch64
+  QEMU_ARGS := -M virt $(KVM_FLAGS) -kernel $(KERNEL_BUILD_DIR)/arch/arm64/boot/Image \
                -append "root=/dev/vda rootfstype=erofs ro init=/sbin/moonhead-init lsm=landlock,yama,bpf console=ttyAMA0"
+endif
+
+VALID_ARCHS := arm64 x86_64
+
+ifeq ($(filter $(ARCH),$(VALID_ARCHS)),)
+$(error Unsupported ARCH=$(ARCH); expected arm64 or x86_64)
 endif
 
 .PHONY: all deps fetch-kernel ebpf pid1 kernel rootfs run-qemu clean image vmdk iso ova production-iso production-update signed-update qualify-arm64 qualify-arm64-iso
@@ -37,12 +56,16 @@ all: ebpf pid1 rootfs
 
 deps:
 	sudo apt-get update && sudo apt-get install -y \
-	  mmdebstrap erofs-utils cryptsetup-bin qemu-system-arm qemu-user qemu-user-binfmt \
+	  mmdebstrap erofs-utils cryptsetup-bin $(ARCH_BUILD_PACKAGES) \
+	  qemu-user qemu-user-binfmt \
 	  build-essential bc bison flex libssl-dev libelf-dev dwarves cpio zstd \
 	  debhelper rsync kmod curl xz-utils clang llvm libbpf-dev bpftool \
-	  sbsigntool grub-efi-arm64-bin grub-efi-amd64-bin grub-common \
+	  gcc-x86-64-linux-gnu libc6-dev-amd64-cross \
+	  gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+	  sbsigntool grub-common \
 	  dosfstools mtools gdisk e2fsprogs xorriso busybox-static qemu-utils openssl sshpass
 	command -v cargo-deb >/dev/null 2>&1 || cargo install cargo-deb --locked
+	rustup target add $(RUST_TARGET)
 
 fetch-kernel:
 	@if [ ! -f "$(KERNEL_DIR)/Makefile" ]; then \
@@ -52,11 +75,11 @@ fetch-kernel:
 	fi
 
 # Compile CO-RE BPF programs against the exact Linux 7.3 vmlinux BTF.
-ebpf:
+ebpf: kernel
 	mkdir -p $(BUILD_DIR)/ebpf
 	rm -f $(BUILD_DIR)/ebpf/io_uring_lsm.bpf.o \
 	  $(BUILD_DIR)/ebpf/scx_moonhead.bpf.o $(BUILD_DIR)/ebpf/xdp_fastpath.bpf.o
-	bpftool btf dump file $(KERNEL_DIR)/vmlinux format c >$(BUILD_DIR)/ebpf/vmlinux.h
+	bpftool btf dump file $(KERNEL_BUILD_DIR)/vmlinux format c >$(BUILD_DIR)/ebpf/vmlinux.h
 	clang -O2 -g -Wno-missing-declarations -target bpf -D__TARGET_ARCH_$(BPF_ARCH) \
 	  -I$(BUILD_DIR)/ebpf -c ./moonhead-ebpf/io_uring_lsm.bpf.c \
 	  -o $(BUILD_DIR)/ebpf/io_uring_lsm-$(ARCH).bpf.o
@@ -78,18 +101,28 @@ pid1: ebpf
 	  ./build/package-assets/ebpf/scx_moonhead.bpf.o
 	cp $(BUILD_DIR)/ebpf/xdp_fastpath-$(ARCH).bpf.o \
 	  ./build/package-assets/ebpf/xdp_fastpath.bpf.o
-	cd moonhead-init && cargo deb --output ../$(BUILD_DIR)/debs/
+	cd moonhead-init && \
+	  $(RUST_LINKER_ENV) \
+	  cargo deb --target $(RUST_TARGET) --output ../$(BUILD_DIR)/debs/
 
 kernel: fetch-kernel
-	$(MAKE) -C $(KERNEL_DIR) ARCH=$(ARCH) defconfig
-	$(KERNEL_DIR)/scripts/kconfig/merge_config.sh -m -O $(KERNEL_DIR) \
-	  $(KERNEL_DIR)/.config ./kernel/fragments/moonhead-7.3.config
-	$(MAKE) -C $(KERNEL_DIR) ARCH=$(ARCH) olddefconfig
-	$(MAKE) -C $(KERNEL_DIR) ARCH=$(ARCH) -j$(JOBS)
+	@if [ -f "$(KERNEL_DIR)/.config" ] || [ -f "$(KERNEL_DIR)/include/config/auto.conf" ]; then \
+	  echo "[kernel] Cleaning legacy in-tree kernel state before out-of-tree builds..."; \
+	  $(MAKE) -C $(KERNEL_DIR) mrproper; \
+	fi
+	mkdir -p $(KERNEL_BUILD_DIR)
+	$(MAKE) -C $(KERNEL_DIR) O="$(abspath $(KERNEL_BUILD_DIR))" \
+	  ARCH=$(KERNEL_ARCH) CROSS_COMPILE=$(KERNEL_CROSS_COMPILE) defconfig
+	$(KERNEL_DIR)/scripts/kconfig/merge_config.sh -m -O "$(abspath $(KERNEL_BUILD_DIR))" \
+	  $(KERNEL_BUILD_DIR)/.config ./kernel/fragments/moonhead-7.3.config
+	$(MAKE) -C $(KERNEL_DIR) O="$(abspath $(KERNEL_BUILD_DIR))" \
+	  ARCH=$(KERNEL_ARCH) CROSS_COMPILE=$(KERNEL_CROSS_COMPILE) olddefconfig
+	$(MAKE) -C $(KERNEL_DIR) O="$(abspath $(KERNEL_BUILD_DIR))" \
+	  ARCH=$(KERNEL_ARCH) CROSS_COMPILE=$(KERNEL_CROSS_COMPILE) -j$(JOBS)
 
 rootfs: pid1
 	@test -z "$(SSH_PUBKEY_FILE)" || test -f "$(SSH_PUBKEY_FILE)" || { echo "ERROR: SSH_PUBKEY_FILE does not exist: $(SSH_PUBKEY_FILE)" >&2; exit 1; }
-	sudo ARCH=$(ARCH) SUITE=$(SUITE) MIRROR=$(MIRROR) BUILD_DIR=$(BUILD_DIR) \
+	sudo ARCH=$(ARCH) DEB_ARCH=$(DEB_ARCH) SUITE=$(SUITE) MIRROR=$(MIRROR) BUILD_DIR=$(BUILD_DIR) \
 	  SSH_PUBKEY_FILE="$(abspath $(SSH_PUBKEY_FILE))" \
 	  UPDATE_PUBLIC_KEY_FILE="$(if $(UPDATE_PUBLIC_KEY_FILE),$(abspath $(UPDATE_PUBLIC_KEY_FILE)),)" \
 	  ADMIN_PASSWORD="$(ADMIN_PASSWORD)" \
@@ -121,7 +154,8 @@ qualify-arm64-iso:
 
 image: rootfs
 	chmod +x ./scripts/build-disk-img.sh
-	ARCH=$(ARCH) KERNEL_DIR=$(KERNEL_DIR) BUILD_DIR=$(BUILD_DIR) DATA_SIZE_MB=$(DATA_SIZE_MB) \
+	ARCH=$(ARCH) KERNEL_DIR=$(KERNEL_DIR) KERNEL_BUILD_DIR=$(KERNEL_BUILD_DIR) \
+	  BUILD_DIR=$(BUILD_DIR) DATA_SIZE_MB=$(DATA_SIZE_MB) \
 	  SECURE_BOOT="$(SECURE_BOOT)" SECURE_BOOT_KEY="$(SECURE_BOOT_KEY)" SECURE_BOOT_CERT="$(SECURE_BOOT_CERT)" \
 	  ./scripts/build-disk-img.sh
 
@@ -131,7 +165,7 @@ vmdk: image
 
 iso: rootfs
 	chmod +x ./scripts/build-iso.sh
-	ARCH=$(ARCH) KERNEL_DIR=$(KERNEL_DIR) BUILD_DIR=$(BUILD_DIR) \
+	ARCH=$(ARCH) KERNEL_DIR=$(KERNEL_DIR) KERNEL_BUILD_DIR=$(KERNEL_BUILD_DIR) BUILD_DIR=$(BUILD_DIR) \
 	  SECURE_BOOT="$(SECURE_BOOT)" SECURE_BOOT_KEY="$(SECURE_BOOT_KEY)" SECURE_BOOT_CERT="$(SECURE_BOOT_CERT)" \
 	  ./scripts/build-iso.sh
 

@@ -3,11 +3,13 @@ set -euo pipefail
 
 ARCH="${ARCH:-arm64}"
 KERNEL_DIR="${KERNEL_DIR:-./kernel/linux-7.3}"
+KERNEL_BUILD_DIR="${KERNEL_BUILD_DIR:-./kernel/linux-7.3-${ARCH}}"
 BUILD_DIR="${BUILD_DIR:-./build/${ARCH}}"
 ROOTFS_EROFS="${BUILD_DIR}/rootfs-${ARCH}.erofs"
 OUT_ISO="${BUILD_DIR}/moonhead-${ARCH}.iso"
 ISO_STAGE="${BUILD_DIR}/iso-stage"
 INITRD_DIR="${BUILD_DIR}/iso-initrd"
+ROOTFS_DIR="${BUILD_DIR}/rootfs"
 ROOTFS_LIVE_NAME="rootfs-${ARCH}.erofs"
 ROOTFS_VERITY_LIVE_NAME="rootfs-${ARCH}-verity.erofs"
 VERITY_LIVE_NAME="rootfs-${ARCH}.verity"
@@ -35,13 +37,13 @@ sign_efi() {
   mv "${signed}" "${file}"
 }
 
-if [[ "${ARCH}" == "amd64" ]]; then
-  KERNEL_IMG="${KERNEL_DIR}/arch/x86/boot/bzImage"
+if [[ "${ARCH}" == "x86_64" ]]; then
+  KERNEL_IMG="${KERNEL_BUILD_DIR}/arch/x86/boot/bzImage"
   GRUB_FMT="x86_64-efi"
   EFI_BOOT_NAME="BOOTX64.EFI"
   CONSOLE_ARG="console=tty0 console=ttyS0"
 else
-  KERNEL_IMG="${KERNEL_DIR}/arch/arm64/boot/Image"
+  KERNEL_IMG="${KERNEL_BUILD_DIR}/arch/arm64/boot/Image"
   GRUB_FMT="arm64-efi"
   EFI_BOOT_NAME="BOOTAA64.EFI"
   CONSOLE_ARG="console=tty0 console=ttyAMA0"
@@ -51,7 +53,15 @@ fi
 rm -rf "${ISO_STAGE}" "${INITRD_DIR}"
 mkdir -p "${ISO_STAGE}/EFI/BOOT" "${ISO_STAGE}/live" "${INITRD_DIR}"/{bin,dev,proc,sys,mnt/iso,mnt/ro,mnt/rw,newroot}
 
-cp /bin/busybox "${INITRD_DIR}/bin/busybox"
+TARGET_BUSYBOX="${ROOTFS_DIR}/usr/bin/busybox"
+if [[ ! -x "${TARGET_BUSYBOX}" ]]; then
+  TARGET_BUSYBOX="${ROOTFS_DIR}/bin/busybox"
+fi
+if [[ ! -x "${TARGET_BUSYBOX}" ]]; then
+  echo "ERROR: target BusyBox not found in ${ROOTFS_DIR}." >&2
+  exit 1
+fi
+cp "${TARGET_BUSYBOX}" "${INITRD_DIR}/bin/busybox"
 for cmd in sh mount umount mkdir sleep switch_root losetup; do
   ln -sf busybox "${INITRD_DIR}/bin/${cmd}"
 done

@@ -7,6 +7,10 @@ KERNEL_IMAGE="${KERNEL_IMAGE:-}"
 ROOTFS_IMAGE="${ROOTFS_IMAGE:-}"
 SIGNING_KEY="${UPDATE_SIGNING_KEY:-}"
 ARCH="${ARCH:-arm64}"
+case "${ARCH}" in
+  arm64|x86_64) ;;
+  *) echo "ERROR: unsupported ARCH=${ARCH}." >&2; exit 2 ;;
+esac
 
 if [[ -z "${VERSION}" || -z "${OUTPUT_DIR}" || -z "${SIGNING_KEY}" ||
       -z "${KERNEL_IMAGE}" || -z "${ROOTFS_IMAGE}" ]]; then

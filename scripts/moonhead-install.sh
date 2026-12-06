@@ -52,8 +52,12 @@ fi
 
 case "$(uname -m)" in
   aarch64) EFI_BOOT_NAME="BOOTAA64.EFI"; HOST_ARCH=arm64 ;;
-  x86_64) EFI_BOOT_NAME="BOOTX64.EFI"; HOST_ARCH=amd64 ;;
+  x86_64) EFI_BOOT_NAME="BOOTX64.EFI"; HOST_ARCH=x86_64 ;;
   *) echo "ERROR: unsupported installer architecture $(uname -m)." >&2; exit 1 ;;
+esac
+case "${HOST_ARCH}" in
+  arm64|x86_64) ;;
+  *) echo "ERROR: unsupported build architecture ${HOST_ARCH}." >&2; exit 1 ;;
 esac
 
 ISO_MNT=""

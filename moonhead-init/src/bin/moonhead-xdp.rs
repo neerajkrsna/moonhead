@@ -22,8 +22,10 @@ const XDP_UMEM_COMPLETION_RING: libc::c_int = 6;
 
 const XDP_PGOFF_RX_RING: libc::off_t = 0;
 const XDP_PGOFF_TX_RING: libc::off_t = 0x8000_0000;
-const XDP_UMEM_PGOFF_FILL_RING: libc::off_t = 0x1_0000_0000;
-const XDP_UMEM_PGOFF_COMPLETION_RING: libc::off_t = 0x1_8000_0000;
+const XDP_UMEM_PGOFF_FILL_RING: libc::off_t =
+    if cfg!(target_pointer_width = "64") { 0x1_0000_0000 } else { 0x1_0000 };
+const XDP_UMEM_PGOFF_COMPLETION_RING: libc::off_t =
+    if cfg!(target_pointer_width = "64") { 0x1_8000_0000 } else { 0x1_8000 };
 
 const XDP_COPY: u16 = 1 << 1;
 const XDP_USE_NEED_WAKEUP: u16 = 1 << 3;

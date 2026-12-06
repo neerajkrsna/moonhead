@@ -5,7 +5,12 @@ UPDATE_DIR="${1:-}"
 PUBLIC_KEY="${UPDATE_PUBLIC_KEY:-/etc/moonhead/update-public-key.pem}"
 STATE_DIR="${MOONHEAD_STATE_DIR:-/mnt/moonhead-state}"
 ESP_DIR="${MOONHEAD_ESP_DIR:-/mnt/moonhead-esp}"
-TARGET_ARCH=$(dpkg --print-architecture)
+TARGET_DEB_ARCH=$(dpkg --print-architecture)
+case "${TARGET_DEB_ARCH}" in
+  arm64) TARGET_ARCH=arm64 ;;
+  amd64) TARGET_ARCH=x86_64 ;;
+  *) echo "ERROR: unsupported Debian architecture ${TARGET_DEB_ARCH}." >&2; exit 1 ;;
+esac
 KERNEL_FILE="kernel-${TARGET_ARCH}"
 ROOTFS_FILE="rootfs-${TARGET_ARCH}.erofs"
 VERITY_FILE="rootfs-${TARGET_ARCH}.verity"

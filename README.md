@@ -29,7 +29,11 @@ evaluation; it is not yet a production-certified distribution.
 
 ## Build from source
 
-Use an ARM64 Ubuntu host or VM with Rust, Cargo, and `sudo` access.
+Use a Linux build host with Rust, Cargo, and `sudo` access. ARM64 is the
+default; set `ARCH=x86_64` for an x86_64 target. Native architecture builds
+are recommended. Cross-building on a different host architecture additionally
+requires the target Rust standard library, GNU cross toolchain, foreign
+architecture rootfs emulation, and EFI GRUB modules.
 
 Prepare an update-verification public key outside the repository. Private
 keys and build outputs must not be committed. An SSH public key is optional.
@@ -53,9 +57,25 @@ The installer ISO is written to:
 build/arm64/moonhead-arm64.iso
 ```
 
+For an AMD64 target:
+
+```bash
+make iso ARCH=x86_64 \
+  UPDATE_PUBLIC_KEY_FILE=/path/to/moonhead-update-public.pem
+```
+
+The x86_64 outputs are:
+
+```text
+build/x86_64/moonhead-x86_64.img
+build/x86_64/moonhead-x86_64.iso
+build/x86_64/update/kernel-x86_64
+build/x86_64/update/rootfs-x86_64.erofs
+```
+
 Architecture-specific artifacts carry their architecture in the filename, for
 example `rootfs-arm64.erofs`, `moonhead-arm64.img`, `vmlinuz-arm64`, and
-`io_uring_lsm-arm64.bpf.o`. AMD64 builds use the equivalent `-amd64` names.
+`io_uring_lsm-arm64.bpf.o`. x86_64 builds use the equivalent `-x86_64` names.
 Names that remain unchanged inside the installed OS are architecture-neutral
 runtime paths, such as `/usr/lib/moonhead/io_uring_lsm.bpf.o`.
 
@@ -76,6 +96,17 @@ qemu-system-aarch64 \
   -M virt -accel kvm -cpu host -smp 4 -m 2G -nographic \
   -bios /path/to/edk2-aarch64-code.fd \
   -drive file=build/arm64/moonhead-arm64.img,format=raw,if=virtio \
+  -netdev user,id=net0,hostfwd=tcp::2222-:22,hostfwd=udp::9999-:9999 \
+  -device virtio-net-pci,netdev=net0
+```
+
+For x86_64, use:
+
+```bash
+qemu-system-x86_64 \
+  -M q35 -accel kvm -cpu host -smp 4 -m 2G -nographic \
+  -bios /path/to/OVMF_CODE.fd \
+  -drive file=build/x86_64/moonhead-x86_64.img,format=raw,if=virtio \
   -netdev user,id=net0,hostfwd=tcp::2222-:22,hostfwd=udp::9999-:9999 \
   -device virtio-net-pci,netdev=net0
 ```

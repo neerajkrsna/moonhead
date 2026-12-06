@@ -2,3 +2,5 @@
 /sources/
 /moonhead-init/target/
 /kernel/linux-7.3/
+/kernel/linux-7.3-arm64/
+/kernel/linux-7.3-x86_64/

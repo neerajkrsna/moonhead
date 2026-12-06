@@ -2,6 +2,10 @@
 set -euo pipefail
 
 ARCH="${ARCH:-arm64}"
+DEB_ARCH="${DEB_ARCH:-${ARCH}}"
+if [[ "${ARCH}" == "x86_64" ]]; then
+  DEB_ARCH=amd64
+fi
 SUITE="${SUITE:-resolute}"
 MIRROR="${MIRROR:-http://ports.ubuntu.com/ubuntu-ports}"
 BUILD_DIR="${BUILD_DIR:-./build/${ARCH}}"
@@ -52,7 +56,7 @@ echo "[1/3] Assembling hardened zero-systemd rootfs via mmdebstrap (--variant=ap
 ADMIN_USER="${ADMIN_USER}" ADMIN_PASSWORD="${ADMIN_PASSWORD}" mmdebstrap \
   --variant=apt \
   --components=main,universe \
-  --arch="${ARCH}" \
+  --arch="${DEB_ARCH}" \
   --include="${PACKAGES}" \
   --customize-hook="copy-in ${DEB_FILE} /tmp/" \
   --customize-hook="chroot \"\$1\" dpkg -i \"/tmp/${DEB_BASENAME}\" && rm -f \"\$1/tmp/${DEB_BASENAME}\"" \
